@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from piper_tts import PiperVoice
+from piper_tts import PiperVoice, SynthesisConfig
 
 
 # Configuration
@@ -23,6 +23,14 @@ TTS_API_KEY = os.getenv("TTS_API_KEY")
 
 MAX_TEXT_LENGTH = 1500
 MAX_PENDING_REQUESTS = 5
+
+# Experimental voice settings
+SYNTHESIS_CONFIG = SynthesisConfig(
+    length_scale=1.05,
+    noise_scale=0.65,
+    noise_w_scale=0.75,
+    sentence_silence=0.3
+)
 
 # Shared service state
 voice = None
@@ -38,7 +46,9 @@ async def lifespan(app: FastAPI):
     global voice
 
     if not TTS_API_KEY:
-        raise RuntimeError("TTS_API_KEY environment variable is required")
+        raise RuntimeError(
+            "TTS_API_KEY environment variable is required"
+        )
 
     if not os.path.isfile(VOICE_MODEL_PATH):
         raise RuntimeError(
@@ -57,7 +67,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="InterviewGPT Piper TTS",
     description="Neural text-to-speech service for InterviewGPT",
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan
 )
 
@@ -70,7 +80,7 @@ class SpeechRequest(BaseModel):
     )
 
 
-# Public health endpoint for Render
+# Public health endpoint
 @app.get("/health")
 async def health():
     return {
@@ -95,7 +105,10 @@ async def synthesize(
             detail="Service is not configured"
         )
 
-    if not secrets.compare_digest(x_api_key, TTS_API_KEY):
+    if not secrets.compare_digest(
+        x_api_key,
+        TTS_API_KEY
+    ):
         raise HTTPException(
             status_code=401,
             detail="Invalid API key"
@@ -121,15 +134,16 @@ async def synthesize(
     try:
         output = io.BytesIO()
 
-        # Piper writes a valid WAV file into memory
+        # Generate WAV audio
         def generate_audio():
             with wave.open(output, "wb") as wav_file:
                 voice.synthesize_wav(
                     request.text,
-                    wav_file
+                    wav_file,
+                    syn_config=SYNTHESIS_CONFIG
                 )
 
-        # 4. Only one synthesis runs at a time
+        # 4. Run one synthesis at a time
         async with synthesis_lock:
             await asyncio.to_thread(generate_audio)
 

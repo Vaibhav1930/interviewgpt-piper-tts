@@ -1,11 +1,12 @@
 
 import io
 import os
-import asyncio
 import wave
+import asyncio
+import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from piper_tts import PiperVoice
@@ -13,9 +14,9 @@ from piper_tts import PiperVoice
 
 VOICE_MODEL_PATH = os.getenv(
     "PIPER_VOICE_PATH",
-    "/app/voices/en_US-lessac-medium.onnx"
+    "/app/voices/en_US-ljspeech-medium.onnx"
 )
-
+TTS_API_KEY = os.getenv("TTS_API_KEY")
 MAX_TEXT_LENGTH = 1500
 
 voice = None
@@ -25,6 +26,9 @@ synthesis_lock = asyncio.Lock()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global voice
+
+    if not TTS_API_KEY:
+        raise RuntimeError("TTS_API_KEY environment variable is required")
 
     if not os.path.isfile(VOICE_MODEL_PATH):
         raise RuntimeError(f"Voice model not found: {VOICE_MODEL_PATH}")
@@ -53,12 +57,18 @@ async def health():
 
 
 @app.post("/tts")
-async def synthesize(request: SpeechRequest):
+async def synthesize(
+    request: SpeechRequest,
+    x_api_key: str = Header(default="")
+):
+    if not TTS_API_KEY:
+        raise HTTPException(status_code=503, detail="Service not configured")
+
+    if not secrets.compare_digest(x_api_key, TTS_API_KEY):
+        raise HTTPException(status_code=401, detail="Invalid API key")
+
     if voice is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Voice is not ready"
-        )
+        raise HTTPException(status_code=503, detail="Voice is not ready")
 
     output = io.BytesIO()
 

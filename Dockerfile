@@ -12,13 +12,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-
 RUN pip install --no-cache-dir -r requirements.txt
 
-RUN mkdir -p /app/voices && \
-    python -m piper_tts.download_voices \
-    --data-dir /app/voices en_US-ljspeech-medium
+RUN mkdir -p /app/voices
+WORKDIR /app/voices
 
+RUN python -m piper_tts.download_voices en_US-ljspeech-medium
+
+WORKDIR /app
 COPY . .
 
 EXPOSE 10000
